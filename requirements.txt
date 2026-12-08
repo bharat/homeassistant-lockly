@@ -18,7 +18,7 @@ yq==4.4.5
 # for PyTurboJPEG 1.x), so they should be bumped in lockstep with HA itself.
 PyTurboJPEG==2.6.1
 ha-ffmpeg==3.2.2
-hassil==3.12.1
+hassil==3.13.0
 home-assistant-intents==2026.10.27
 mutagen==1.48.1
 pymicro-vad==2.1.0
