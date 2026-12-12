@@ -10,7 +10,11 @@ import voluptuous as vol
 from homeassistant.components import mqtt, websocket_api
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, Platform
 from homeassistant.core import CoreState, Event, SupportsResponse
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import (
+    HomeAssistantError,
+    ServiceValidationError,
+    Unauthorized,
+)
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.storage import Store
@@ -22,6 +26,7 @@ from .const import (
     CONF_FIRST_SLOT,
     CONF_LAST_SLOT,
     CONF_MAX_SLOTS,
+    CONF_PIN_USERS,
     DEFAULT_FIRST_SLOT,
     DEFAULT_MAX_SLOTS,
     DOMAIN,
@@ -47,6 +52,8 @@ from .manager import ApplySlotOptions, LocklyManager
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from homeassistant.auth.models import User
+    from homeassistant.config_entries import ConfigEntry
     from homeassistant.core import HomeAssistant, ServiceCall
 
     from .data import LocklyConfigEntry
@@ -96,6 +103,69 @@ SERVICE_SCHEMA_IMPORT = vol.Schema(
 )
 
 ENTRY_NOT_FOUND = "entry_not_found"
+CONFIG_ENTRY_VERSION = 2
+PIN_HISTORY_MINOR_VERSION = 2
+
+
+def _pin_user_ids(entry: ConfigEntry) -> set[str]:
+    """Return the user ids allowed to manage PINs for a config entry."""
+    users = entry.options.get(CONF_PIN_USERS, [])
+    if isinstance(users, str):
+        users = [users]
+    if not isinstance(users, list):
+        return set()
+    return {str(user_id) for user_id in users if user_id}
+
+
+def user_can_manage_pins(entry: ConfigEntry, user: User | None) -> bool:
+    """Return True if the user may read or change PINs for a config entry.
+
+    Administrators always may. Other users need to be on the allowlist that
+    is stored in the config entry options. Nothing sent by a client (such as
+    the card configuration) is taken into account.
+    """
+    if user is None:
+        return False
+    if user.is_admin:
+        return True
+    return user.id in _pin_user_ids(entry)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/slots",
+        vol.Required("entry_id"): cv.string,
+    }
+)
+@websocket_api.async_response
+async def websocket_list_slots(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict,
+) -> None:
+    """Return slot data, with PINs only for users allowed to manage them."""
+    entry_id = msg["entry_id"]
+    runtime = hass.data.get(DOMAIN, {}).get(entry_id)
+    if runtime is None:
+        connection.send_error(msg["id"], ENTRY_NOT_FOUND, "Entry not found")
+        return
+    entry = runtime.coordinator.config_entry
+    can_manage = user_can_manage_pins(entry, connection.user)
+    slots = []
+    for slot_id in sorted(runtime.coordinator.data):
+        slot = runtime.coordinator.data[slot_id]
+        item = {
+            "slot": slot.slot,
+            "name": slot.name,
+            "enabled": bool(slot.enabled),
+            "has_pin": bool(slot.pin),
+            "busy": bool(slot.busy),
+            "status": slot.status,
+        }
+        if can_manage:
+            item["pin"] = slot.pin
+        slots.append(item)
+    connection.send_result(msg["id"], {"can_manage_pins": can_manage, "slots": slots})
 
 
 async def _register_websocket_handlers(hass: HomeAssistant) -> None:
@@ -166,6 +236,8 @@ async def _register_websocket_handlers(hass: HomeAssistant) -> None:
         connection.send_result(msg["id"], entries)
 
     websocket_api.async_register_command(hass, websocket_list_entries)
+
+    websocket_api.async_register_command(hass, websocket_list_slots)
 
     @websocket_api.websocket_command(
         {
@@ -238,13 +310,37 @@ async def _get_manager(hass: HomeAssistant, call: ServiceCall) -> LocklyManager:
     return runtime.manager
 
 
-async def _handle_add_slot(hass: HomeAssistant, call: ServiceCall) -> None:
+async def _get_manager_for_pin_access(
+    hass: HomeAssistant, call: ServiceCall
+) -> LocklyManager:
+    """Return the manager after checking the caller may manage PINs.
+
+    Calls without a user (automations, scripts, internal calls) are allowed,
+    as Home Assistant does for its own admin services.
+    """
     manager = await _get_manager(hass, call)
+    user_id = call.context.user_id
+    if user_id is None:
+        return manager
+    user = await hass.auth.async_get_user(user_id)
+    if not user_can_manage_pins(manager.coordinator.config_entry, user):
+        LOGGER.warning(
+            "Rejected %s.%s from user %s: not allowed to manage PINs",
+            call.domain,
+            call.service,
+            user_id,
+        )
+        raise Unauthorized(context=call.context)
+    return manager
+
+
+async def _handle_add_slot(hass: HomeAssistant, call: ServiceCall) -> None:
+    manager = await _get_manager_for_pin_access(hass, call)
     await manager.add_slot()
 
 
 async def _handle_remove_slot(hass: HomeAssistant, call: ServiceCall) -> None:
-    manager = await _get_manager(hass, call)
+    manager = await _get_manager_for_pin_access(hass, call)
     await manager.remove_slot(
         call.data["slot"],
         lock_entities=call.data.get("lock_entities"),
@@ -253,7 +349,7 @@ async def _handle_remove_slot(hass: HomeAssistant, call: ServiceCall) -> None:
 
 
 async def _handle_apply_slot(hass: HomeAssistant, call: ServiceCall) -> None:
-    manager = await _get_manager(hass, call)
+    manager = await _get_manager_for_pin_access(hass, call)
     await manager.apply_slot(
         call.data["slot"],
         ApplySlotOptions(
@@ -265,7 +361,7 @@ async def _handle_apply_slot(hass: HomeAssistant, call: ServiceCall) -> None:
 
 
 async def _handle_apply_all(hass: HomeAssistant, call: ServiceCall) -> None:
-    manager = await _get_manager(hass, call)
+    manager = await _get_manager_for_pin_access(hass, call)
     await manager.apply_all(
         lock_entities=call.data.get("lock_entities"),
         dry_run=call.data.get("dry_run", False),
@@ -273,7 +369,7 @@ async def _handle_apply_all(hass: HomeAssistant, call: ServiceCall) -> None:
 
 
 async def _handle_update_slot(hass: HomeAssistant, call: ServiceCall) -> None:
-    manager = await _get_manager(hass, call)
+    manager = await _get_manager_for_pin_access(hass, call)
     await manager.update_slot(
         call.data["slot"],
         name=call.data.get("name"),
@@ -293,14 +389,17 @@ async def _handle_get_slot(hass: HomeAssistant, call: ServiceCall) -> dict:
 
 
 async def _handle_export_slots(hass: HomeAssistant, call: ServiceCall) -> dict:
-    manager = await _get_manager(hass, call)
     include_pins = call.data.get("include_pins", False)
+    if include_pins:
+        manager = await _get_manager_for_pin_access(hass, call)
+    else:
+        manager = await _get_manager(hass, call)
     slots = manager.export_slots(include_pins=include_pins)
     return {"slots": slots}
 
 
 async def _handle_import_slots(hass: HomeAssistant, call: ServiceCall) -> None:
-    manager = await _get_manager(hass, call)
+    manager = await _get_manager_for_pin_access(hass, call)
     payload = call.data.get("payload", "")
     if not payload:
         message = "invalid_payload"
@@ -615,7 +714,57 @@ async def async_migrate_entry(hass: HomeAssistant, entry: LocklyConfigEntry) -> 
         hass.config_entries.async_update_entry(
             entry, data=data, options=options, version=2
         )
+    if (
+        entry.version == CONFIG_ENTRY_VERSION
+        and entry.minor_version < PIN_HISTORY_MINOR_VERSION
+    ):
+        await _purge_slot_sensor_history(hass, entry)
+        hass.config_entries.async_update_entry(
+            entry, minor_version=PIN_HISTORY_MINOR_VERSION
+        )
     return True
+
+
+async def _purge_slot_sensor_history(
+    hass: HomeAssistant, entry: LocklyConfigEntry
+) -> None:
+    """Purge recorded history of the slot sensors, once.
+
+    Earlier versions kept the PIN as a state attribute of each slot sensor,
+    so the recorder database still holds those values. The sensors no longer
+    carry it; this removes what was recorded before.
+    """
+    registry = er.async_get(hass)
+    entity_ids = [
+        entity.entity_id
+        for entity in er.async_entries_for_config_entry(registry, entry.entry_id)
+        if entity.domain == Platform.SENSOR
+    ]
+    if not entity_ids:
+        return
+    if not hass.services.has_service("recorder", "purge_entities"):
+        LOGGER.warning(
+            "Could not purge recorded history for the Lockly slot sensors (the "
+            "recorder is not available). If you use the recorder, run the "
+            "recorder.purge_entities action for: %s",
+            ", ".join(entity_ids),
+        )
+        return
+    try:
+        await hass.services.async_call(
+            "recorder",
+            "purge_entities",
+            {"entity_id": entity_ids, "keep_days": 0},
+            blocking=True,
+        )
+    except (HomeAssistantError, vol.Invalid):
+        LOGGER.exception(
+            "Could not purge recorded history for the Lockly slot sensors; run "
+            "the recorder.purge_entities action for: %s",
+            ", ".join(entity_ids),
+        )
+        return
+    LOGGER.info("Purged recorded history for %s Lockly slot sensors", len(entity_ids))
 
 
 async def async_unload_entry(

@@ -27,7 +27,11 @@
                     "first_slot": "First slot",
                     "last_slot": "Last slot",
                     "mqtt_topic": "Zigbee2MQTT base topic",
-                    "endpoint": "Zigbee endpoint"
+                    "endpoint": "Zigbee endpoint",
+                    "pin_users": "Users who can view and change PINs"
+                },
+                "data_description": {
+                    "pin_users": "Administrators always have access. Pick any other users who should be able to see PINs and edit slots. Everyone else sees slots without PINs and cannot change them."
                 }
             }
         },

@@ -91,8 +91,8 @@ slot, push changes to one lock or many, and see who came in.
   <tr>
     <td width="40%">
       <strong>Tweak behavior in Settings</strong><br />
-      Hide PINs from non-admins, run in simulation mode without touching MQTT,
-      and toggle the Apply all button on or off.
+      Make the card read-only for non-admins, run in simulation mode without
+      touching MQTT, and toggle the Apply all button on or off.
     </td>
     <td width="60%">
       <a href="https://raw.githubusercontent.com/bharat/homeassistant-lockly/main/assets/lockly-card-config-settings.png">
@@ -107,9 +107,11 @@ slot, push changes to one lock or many, and see who came in.
   </tr>
   <tr>
     <td width="40%">
-      <strong>Grant access to specific people</strong><br />
-      The Admins tab lets non-admin Home Assistant users see PINs and edit
-      slots. Pick them from your list of people.
+      <strong>Per-card exceptions</strong><br />
+      The Admins tab lists people who may still edit on a card that is
+      otherwise read-only for non-admins. It does not grant access to PINs;
+      that is set in the integration options (see
+      <a href="#security-who-can-see-and-change-pins">Security</a>).
     </td>
     <td width="60%">
       <a href="https://raw.githubusercontent.com/bharat/homeassistant-lockly/main/assets/lockly-card-config-admins.png">
@@ -149,7 +151,7 @@ slot, push changes to one lock or many, and see who came in.
 - Apply a single slot to all selected locks.
 - Apply all enabled slots in one action with queued/updating progress.
 - Wipe slots from locks when you need a clean slate.
-- Restrict PIN visibility and edits to admins only (plus optionally grant that ability to other specified users).
+- Keep PINs on the server: only Home Assistant admins, plus the users you allow in the integration options, can see or change them.
 - Simulate changes without sending MQTT commands.
 - Choose a Lockly instance per card and preview the card live while configuring.
 - Pick locks and lock groups directly from the visual editor.
@@ -213,6 +215,10 @@ admin_users:
 To find the entry ID, open the Lockly integration in Settings > Devices & Services
 and copy the entry ID shown in the options dialog.
 
+`admin_only` and `admin_users` only change what this card shows. They cannot
+give anyone access to PINs; see
+[Security](#security-who-can-see-and-change-pins).
+
 ### Activity Card
 
 The Lock Activity card shows recent lock events — who unlocked, the method, and
@@ -241,11 +247,50 @@ max_events: 5
 ### Slot Management Card
 
 The card editor opens on a Locks tab where you pick which locks or lock groups
-this card manages. The Settings tab holds three toggles: hide PINs from
-non-admins, run in simulation mode (no MQTT), and show or hide the Apply all
-button. The Admins tab lets specific Home Assistant users see PINs and edit
-slots without granting them HA admin — pick them from your list of people. The
-in-card "All vs Enabled only" filter is remembered per browser across reloads.
+this card manages. The Settings tab holds three toggles: make the card
+read-only for non-admins, run in simulation mode (no MQTT), and show or hide
+the Apply all button. The Admins tab lists exceptions to the read-only toggle
+for this card. The in-card "All vs Enabled only" filter is remembered per
+browser across reloads.
+
+The card asks the server for the PINs, and receives them only if Home
+Assistant allows your user to manage PINs. Everyone else sees the
+slots (name, status, and whether a PIN is set) without the PINs and cannot
+edit. If the server refuses a change, the card says so.
+
+## Security: who can see and change PINs
+
+PINs stay on the server. Home Assistant decides who may read or change them:
+
+- **Home Assistant administrators** always can.
+- **Other users** can only if you add them under Settings > Devices & Services >
+  Lockly > Configure > "Users who can view and change PINs". The list is stored
+  per Lockly entry.
+- **Automations and scripts** can call the Lockly actions as before.
+
+Everyone else gets slot names and status but no PINs, and the actions that
+write or reveal a PIN (`add_slot`, `update_slot`, `apply_slot`, `push_slot`,
+`apply_all`, `remove_slot`, `import_slots`, and `export_slots` with
+`include_pins: true`) are refused for them.
+
+What this means in practice:
+
+- The slot sensors no longer have a `pin` attribute. They have `has_pin`
+  (true or false) instead. Templates or automations that read the old
+  attribute need updating.
+- The card's `admin_only` and `admin_users` settings no longer control access.
+  They only hide the edit controls on that one card, and can never grant more
+  than the server allows. **If non-admin users in your home manage PINs today,
+  add them to the list in the integration options after updating.**
+- Earlier versions wrote PINs into the recorder history of the slot sensors.
+  On the first start after updating, Lockly asks the recorder to purge the
+  history of its slot sensors (only those sensors; nothing else is touched).
+  If the PINs in use were ever visible to people who should not know them,
+  change those PINs. Database backups made before the update still contain the
+  old values.
+- PINs are stored in Home Assistant's `.storage` directory in plain text, since
+  they have to be sent to the locks. Anyone with access to the configuration
+  files or to full backups can read them.
 
 ## How it works
 
@@ -300,7 +345,8 @@ To move data between environments, export slots from one instance and import the
 2. Copy the returned JSON (the `slots` array).
 3. In dev, call `lockly.import_slots` with the `entry_id` and a `payload` containing the JSON.
 
-Use `include_pins: true` when exporting if you want PINs included. The import
+Use `include_pins: true` when exporting if you want PINs included (this needs
+PIN access, see [Security](#security-who-can-see-and-change-pins)). The import
 will overwrite slots by default; set `replace: false` to merge instead.
 
 ## Credits

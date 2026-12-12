@@ -3,6 +3,7 @@ const RESOURCE_URL = import.meta.url;
 const CARD_VERSION = new URL(RESOURCE_URL).searchParams.get("v") || "0.0.0";
 const WS_VERSION_TYPE = "lockly/version";
 const WS_CONFIG_TYPE = "lockly/config";
+const WS_SLOTS_TYPE = "lockly/slots";
 const WS_ENTRIES_TYPE = "lockly/entries";
 const BANNER_STYLE = [
   "background: linear-gradient(90deg, #00c853, #2962ff)",
@@ -81,6 +82,12 @@ async function ensureInputElements() {
 
 class LocklyCard extends HTMLElement {
   setConfig(config) {
+    if (this._config && this._config.entry_id !== config?.entry_id) {
+      // Different integration entry: drop the slot data of the old one.
+      this._slotsSignature = undefined;
+      this._slotPins = undefined;
+      this._serverCanManage = undefined;
+    }
     this._config = { ...config };
     if (!Object.prototype.hasOwnProperty.call(this._config, "show_bulk_actions")) {
       this._config = { ...this._config, show_bulk_actions: true };
@@ -102,8 +109,115 @@ class LocklyCard extends HTMLElement {
   set hass(hass) {
     this._hass = hass;
     if (this._config) {
+      this._refreshSlotsIfChanged();
       this._render();
     }
+  }
+
+  // PINs are not part of the slot sensors' state. They come from the
+  // lockly/slots websocket command, which only includes them for users the
+  // server allows (HA admins and the allowlist in the integration options).
+  // Re-fetch whenever one of this entry's slot sensors changes.
+  _refreshSlotsIfChanged() {
+    const entryId = this._config?.entry_id;
+    if (!entryId || !this._hass?.connection) {
+      return;
+    }
+    const parts = [entryId, this._hass.user?.id || ""];
+    for (const state of Object.values(this._hass.states || {})) {
+      if (
+        state.attributes &&
+        state.attributes.lockly_entry_id === entryId &&
+        state.attributes.lockly_slot !== undefined
+      ) {
+        parts.push(`${state.entity_id}@${state.last_updated}`);
+      }
+    }
+    const signature = parts.sort().join("|");
+    if (signature === this._slotsSignature) {
+      return;
+    }
+    this._slotsSignature = signature;
+    this._fetchSlots();
+  }
+
+  async _fetchSlots() {
+    const entryId = this._config?.entry_id;
+    if (!entryId || !this._hass?.connection) {
+      return;
+    }
+    if (this._slotsFetch) {
+      // A request is in flight; have it run once more before it settles so
+      // the result reflects the latest state.
+      this._slotsFetchQueued = true;
+      await this._slotsFetch;
+      return;
+    }
+    this._slotsFetch = (async () => {
+      do {
+        this._slotsFetchQueued = false;
+        await this._loadSlots();
+      } while (this._slotsFetchQueued);
+    })();
+    try {
+      await this._slotsFetch;
+    } finally {
+      this._slotsFetch = null;
+    }
+    this._render();
+  }
+
+  async _loadSlots() {
+    const entryId = this._config?.entry_id;
+    try {
+      const response = await this._hass.connection.sendMessagePromise({
+        type: WS_SLOTS_TYPE,
+        entry_id: entryId,
+      });
+      if (entryId !== this._config?.entry_id) {
+        return;
+      }
+      const pins = new Map();
+      for (const slot of response?.slots || []) {
+        pins.set(Number(slot.slot), slot.pin || "");
+      }
+      this._slotPins = pins;
+      this._serverCanManage = Boolean(response?.can_manage_pins);
+    } catch (err) {
+      this._slotPins = new Map();
+      this._serverCanManage = false;
+      // eslint-disable-next-line no-console
+      console.warn("Lockly slot fetch failed", err);
+    }
+  }
+
+  _notify(message) {
+    this.dispatchEvent(
+      new CustomEvent("hass-notification", {
+        detail: { message },
+        bubbles: true,
+        composed: true,
+      })
+    );
+  }
+
+  // Tell the user why a service call failed. The server decides who may
+  // manage PINs, so a refusal can happen even when the card offered the
+  // action (for example when the allowlist changed a moment ago).
+  _handleServiceError(err, what) {
+    // eslint-disable-next-line no-console
+    console.error(`Lockly ${what} failed`, err);
+    const refused =
+      err?.code === "unauthorized" || /unauthorized/i.test(err?.message || "");
+    if (refused) {
+      this._serverCanManage = false;
+      this._notify(
+        "You are not allowed to manage lock PINs. Ask an administrator to add you in the Lockly integration options."
+      );
+      this._render();
+      return;
+    }
+    this._notify(`Lockly ${what} failed: ${err?.message || "unknown error"}`);
   }
 
   connectedCallback() {
@@ -200,7 +314,8 @@ class LocklyCard extends HTMLElement {
         id: Number(entity.attributes.lockly_slot),
         entity_id: entity.entity_id,
         name: entity.attributes.name || "",
-        pin: entity.attributes.pin || "",
+        pin: this._slotPins?.get(Number(entity.attributes.lockly_slot)) || "",
+        hasPin: Boolean(entity.attributes.has_pin),
         enabled: Boolean(entity.attributes.enabled),
         busy: Boolean(entity.attributes.busy),
         status: entity.attributes.status || "",
@@ -249,7 +364,11 @@ class LocklyCard extends HTMLElement {
     }
     const userId = String(this._hass?.user?.id || "");
     const isExtraAdmin = Boolean(userId) && extraAdminUserIds.has(userId);
-    const canEdit = !adminOnly || isAdmin || isExtraAdmin;
+    // The server decides who may see and change PINs (HA admins plus the
+    // allowlist in the integration options). The card settings above can
+    // only narrow that on this card; they never grant access.
+    const serverAllows = this._serverCanManage ?? isAdmin;
+    const canEdit = serverAllows && (!adminOnly || isAdmin || isExtraAdmin);
     this._canEdit = canEdit;
     const showBulkActions = this._config?.show_bulk_actions !== false;
     const allSlots = this._getSlots();
@@ -455,7 +574,7 @@ class LocklyCard extends HTMLElement {
               } ${slot.busy ? "busy" : ""}" data-slot="${slot.id}">
                     <td>${slot.id}</td>
                     <td>${slot.name}</td>
-                    <td>${slot.pin ? "****" : ""}</td>
+                    <td>${slot.hasPin || slot.pin ? "****" : ""}</td>
                     <td>${slot.status === "queued"
                 ? '<span class="busy-indicator status-text status-queued"><span class="busy-spinner"></span>Queued</span>'
                 : slot.status === "updating"
@@ -512,10 +631,15 @@ class LocklyCard extends HTMLElement {
       });
     });
     this._card.querySelector("#add-slot")?.addEventListener("click", async () => {
-      await this._hass.callService("lockly", "add_slot", {
-        entry_id: this._config.entry_id,
-        dry_run: dryRun,
-      });
+      try {
+        await this._hass.callService("lockly", "add_slot", {
+          entry_id: this._config.entry_id,
+          dry_run: dryRun,
+        });
+      } catch (err) {
+        this._handleServiceError(err, "add slot");
+        return;
+      }
       this._openNewestSlotAfterAdd();
     });
     this._card.querySelector("#apply-all")?.addEventListener("click", () => {
@@ -529,7 +653,9 @@ class LocklyCard extends HTMLElement {
         if (lockEntities) {
           data.lock_entities = lockEntities;
         }
-        this._hass.callService("lockly", "apply_all", data);
+        this._hass
+          .callService("lockly", "apply_all", data)
+          .catch((err) => this._handleServiceError(err, "apply all"));
       }
     });
     if (canEdit) {
@@ -662,6 +788,13 @@ class LocklyCard extends HTMLElement {
     // once the element is registered or they stay inert and Save never
     // enables (see ensureInputElements).
     await ensureInputElements();
+    // Read the PIN fresh from the server so the dialog never starts from a
+    // stale value (a PIN edit alone does not change the slot sensor).
+    await this._fetchSlots();
+    if (!this._canEdit) {
+      return;
+    }
+    slot = { ...slot, pin: this._slotPins?.get(slot.id) || "" };
     this._ensureDialog();
     this._editingSlotId = slot.id;
     this._originalSlot = {
@@ -821,10 +954,10 @@ class LocklyCard extends HTMLElement {
           enabled,
         });
       } catch (err) {
-        // eslint-disable-next-line no-console
-        console.error("Lockly update failed", err);
+        this._handleServiceError(err, "update");
         return;
       }
+      this._fetchSlots();
     }
     if (shouldApply) {
       const applyData = {
@@ -839,8 +972,7 @@ class LocklyCard extends HTMLElement {
       try {
         await this._hass.callService("lockly", "apply_slot", applyData);
       } catch (err) {
-        // eslint-disable-next-line no-console
-        console.error("Lockly apply failed", err);
+        this._handleServiceError(err, "apply");
         return;
       }
     }
@@ -861,7 +993,9 @@ class LocklyCard extends HTMLElement {
       if (lockEntities) {
         data.lock_entities = lockEntities;
       }
-      this._hass.callService("lockly", "remove_slot", data);
+      this._hass
+        .callService("lockly", "remove_slot", data)
+        .catch((err) => this._handleServiceError(err, "remove"));
       this._closeDialog();
     }
   }
@@ -1127,7 +1261,7 @@ class LocklyCardEditor extends HTMLElement {
         </div>
         <div class="tab-content" data-tab="settings" ${activeTab === "settings" ? "" : "hidden"}>
           <div class="toggle-stack">
-            <ha-formfield label="Only admins can see PINs and edit">
+            <ha-formfield label="Only admins can edit on this card">
               <ha-switch id="lockly-admin-only"></ha-switch>
             </ha-formfield>
             <ha-formfield label="Simulation mode (no MQTT)">
@@ -1140,7 +1274,10 @@ class LocklyCardEditor extends HTMLElement {
         </div>
         <div class="tab-content" data-tab="admins" ${activeTab === "admins" ? "" : "hidden"}>
           <p class="section-desc">
-            Non-admin users who can see PINs and edit slots. Pick the person entity for each user.
+            Exceptions to "Only admins can edit on this card". This list only affects what this card shows.
+          </p>
+          <p class="admin-warning">
+            It does not grant access to PINs. Who may see and change PINs is set in the Lockly integration options (Settings, Devices &amp; services, Lockly, Configure) and enforced by Home Assistant.
           </p>
           <ha-form id="lockly-admin-users-form"></ha-form>
           <p class="admin-warning" id="lockly-admin-legacy-warning" hidden></p>
