@@ -1,6 +1,9 @@
 {
   "domain": "lockly",
   "name": "Lockly",
+  "after_dependencies": [
+    "recorder"
+  ],
   "codeowners": [
     "@bharat"
   ],

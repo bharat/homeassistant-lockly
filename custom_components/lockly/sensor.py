@@ -34,10 +34,28 @@ async def async_setup_entry(
     manager.register_platform(Platform.SENSOR.value, async_add_entities, _factory)
 
 
+_SECRET_KEYS = frozenset({"pin", "pin_code", "code"})
+
+
+def _redact(value: object) -> object:
+    """Return a copy of a lock response with any PIN-like value masked."""
+    if isinstance(value, dict):
+        return {
+            key: "***" if str(key).lower() in _SECRET_KEYS else _redact(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_redact(item) for item in value]
+    return value
+
+
 class LocklySlotSensor(CoordinatorEntity[LocklySlotCoordinator], SensorEntity):
     """Sensor entity representing a lock slot."""
 
     _attr_icon = "mdi:lock"
+    # The PIN is never exposed as an attribute. Listing it here as well keeps
+    # it out of the recorder even if an attribute by that name ever came back.
+    _unrecorded_attributes = frozenset({"pin", "last_response"})
 
     def __init__(self, coordinator: LocklySlotCoordinator, slot_id: int) -> None:
         """Initialize the slot sensor."""
@@ -77,11 +95,13 @@ class LocklySlotSensor(CoordinatorEntity[LocklySlotCoordinator], SensorEntity):
             "lockly_slot": self._slot_id,
             "lockly_group_entity": manager.group_entity_id,
             "name": slot.name if slot else "",
-            "pin": slot.pin if slot else "",
+            "has_pin": bool(slot.pin) if slot else False,
             "enabled": bool(slot.enabled) if slot else False,
             "busy": getattr(slot, "busy", False) if slot else False,
             "status": getattr(slot, "status", "") if slot else "",
-            "last_response": getattr(slot, "last_response", {}) if slot else {},
+            "last_response": _redact(getattr(slot, "last_response", None) or {})
+            if slot
+            else {},
             "last_response_ts": getattr(slot, "last_response_ts", None)
             if slot
             else None,

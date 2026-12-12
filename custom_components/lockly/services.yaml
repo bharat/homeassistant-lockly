@@ -1,6 +1,6 @@
 add_slot:
   name: Add Slot
-  description: Create a new lock slot.
+  description: Create a new lock slot. Requires PIN access (an administrator, or a user allowed in the integration options).
   fields:
     entry_id:
       required: true
@@ -9,7 +9,7 @@ add_slot:
 
 remove_slot:
   name: Remove Slot
-  description: Remove a slot and clear it from all locks.
+  description: Remove a slot and clear it from all locks. Requires PIN access (an administrator, or a user allowed in the integration options).
   fields:
     entry_id:
       required: true
@@ -34,7 +34,7 @@ remove_slot:
 
 apply_slot:
   name: Apply Slot
-  description: Apply a slot's settings to all locks.
+  description: Apply a slot's settings to all locks. Requires PIN access (an administrator, or a user allowed in the integration options).
   fields:
     entry_id:
       required: true
@@ -59,7 +59,7 @@ apply_slot:
 
 push_slot:
   name: Push Slot
-  description: Push a slot's PIN to all locks (same as apply).
+  description: Push a slot's PIN to all locks (same as apply). Requires PIN access (an administrator, or a user allowed in the integration options).
   fields:
     entry_id:
       required: true
@@ -84,7 +84,7 @@ push_slot:
 
 apply_all:
   name: Apply All
-  description: Apply all enabled slots to all locks.
+  description: Apply all enabled slots to all locks. Requires PIN access (an administrator, or a user allowed in the integration options).
   fields:
     entry_id:
       required: true
@@ -102,7 +102,7 @@ apply_all:
 
 update_slot:
   name: Update Slot
-  description: Update the name, PIN, or enabled status for a slot.
+  description: Update the name, PIN, or enabled status for a slot. Requires PIN access (an administrator, or a user allowed in the integration options).
   fields:
     entry_id:
       required: true
@@ -146,7 +146,7 @@ get_slot:
 
 export_slots:
   name: Export Slots
-  description: Export slot data as JSON for a config entry.
+  description: Export slot data as JSON for a config entry. Including PINs requires PIN access (an administrator, or a user allowed in the integration options).
   fields:
     entry_id:
       required: true
@@ -159,7 +159,7 @@ export_slots:
 
 import_slots:
   name: Import Slots
-  description: Import slot data from JSON for a config entry.
+  description: Import slot data from JSON for a config entry. Requires PIN access (an administrator, or a user allowed in the integration options).
   fields:
     entry_id:
       required: true

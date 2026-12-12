@@ -72,6 +72,7 @@ CONF_LAST_SLOT = "last_slot"
 CONF_MAX_SLOTS = "max_slots"
 CONF_MQTT_TOPIC = "mqtt_topic"
 CONF_ENDPOINT = "endpoint"
+CONF_PIN_USERS = "pin_users"
 
 DEFAULT_LOCK_NAMES: list[str] = []
 DEFAULT_MAX_SLOTS = 20
