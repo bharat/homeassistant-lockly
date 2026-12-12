@@ -149,10 +149,20 @@ function absoluteTime(isoString) {
   return d.toLocaleString();
 }
 
-function escapeHtml(str) {
-  const div = document.createElement("div");
-  div.textContent = str;
-  return div.innerHTML;
+// Text from the server (slot names, lock names, user names, titles) is
+// user-supplied. Escape it before it goes into an innerHTML template; the
+// quote characters matter because some values land inside attributes.
+const HTML_ESCAPES = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+  "'": "&#39;",
+  "`": "&#96;",
+};
+
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"'`]/g, (ch) => HTML_ESCAPES[ch]);
 }
 
 class LocklyActivityCard extends HTMLElement {
@@ -524,7 +534,7 @@ class LocklyActivityCard extends HTMLElement {
           // Keep "(<time>)" inside one element so the surrounding flex layout
           // does not insert a `gap` between the parens and the time text.
           const timeSuffix = unlockTime
-            ? ` <span title="${escapeHtml(unlockTitle)}">(${unlockTime})</span>`
+            ? ` <span title="${escapeHtml(unlockTitle)}">(${escapeHtml(unlockTime)})</span>`
             : "";
           metaParts.push(
             `Last unlocked by ${escapeHtml(unlockWho)}${timeSuffix}`
@@ -535,14 +545,14 @@ class LocklyActivityCard extends HTMLElement {
 
     return `
       <div class="la-row" data-lock="${escapeHtml(rawLock)}" role="button" tabindex="0">
-        <div class="la-icon ${iconClass}">
-          <ha-icon icon="${icon}"></ha-icon>
+        <div class="la-icon ${escapeHtml(iconClass)}">
+          <ha-icon icon="${escapeHtml(icon)}"></ha-icon>
         </div>
         <div class="la-details">
           <div class="la-action-line">${lockName} &middot; ${escapeHtml(label)}</div>
           ${metaParts.length ? `<div class="la-meta">${metaParts.join(" ")}</div>` : ""}
         </div>
-        <div class="la-time"${timeTitle ? ` title="${escapeHtml(timeTitle)}"` : ""}>${time}</div>
+        <div class="la-time"${timeTitle ? ` title="${escapeHtml(timeTitle)}"` : ""}>${escapeHtml(time)}</div>
       </div>`;
   }
 }
@@ -656,7 +666,7 @@ class LocklyActivityCardEditor extends HTMLElement {
                   const label = entry.title || entry.entry_id;
                   const isSelected =
                     entry.entry_id === selected ? "selected" : "";
-                  return `<option value="${entry.entry_id}" ${isSelected}>${label}</option>`;
+                  return `<option value="${escapeHtml(entry.entry_id)}" ${isSelected}>${escapeHtml(label)}</option>`;
                 })
                 .join("")}
             </select>

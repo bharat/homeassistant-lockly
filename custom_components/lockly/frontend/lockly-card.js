@@ -80,6 +80,22 @@ async function ensureInputElements() {
   await inputElementsReady;
 }
 
+// Text from the server (slot names, lock names, user names, titles) is
+// user-supplied. Escape it before it goes into an innerHTML template; the
+// quote characters matter because some values land inside attributes.
+const HTML_ESCAPES = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+  "'": "&#39;",
+  "`": "&#96;",
+};
+
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"'`]/g, (ch) => HTML_ESCAPES[ch]);
+}
+
 class LocklyCard extends HTMLElement {
   setConfig(config) {
     if (this._config && this._config.entry_id !== config?.entry_id) {
@@ -543,7 +559,7 @@ class LocklyCard extends HTMLElement {
       ${(title || hasDisabledSlots)
         ? `<div class="header">
         <div class="card-header">
-          ${title ? `<h1 class="card-header">${title}</h1>` : ""}
+          ${title ? `<h1 class="card-header">${escapeHtml(title)}</h1>` : ""}
         </div>
         ${hasDisabledSlots
           ? `<div class="slot-filter-tabs">
@@ -571,9 +587,9 @@ class LocklyCard extends HTMLElement {
           .map(
             (slot) => `
                   <tr class="slot-row ${slot.enabled ? "enabled" : "disabled"
-              } ${slot.busy ? "busy" : ""}" data-slot="${slot.id}">
-                    <td>${slot.id}</td>
-                    <td>${slot.name}</td>
+              } ${slot.busy ? "busy" : ""}" data-slot="${escapeHtml(slot.id)}">
+                    <td>${escapeHtml(slot.id)}</td>
+                    <td>${escapeHtml(slot.name)}</td>
                     <td>${slot.hasPin || slot.pin ? "****" : ""}</td>
                     <td>${slot.status === "queued"
                 ? '<span class="busy-indicator status-text status-queued"><span class="busy-spinner"></span>Queued</span>'
@@ -1149,7 +1165,7 @@ class LocklyCardEditor extends HTMLElement {
                 .map((entry) => {
                   const label = entry.title || entry.entry_id;
                   const isSelected = entry.entry_id === selected ? "selected" : "";
-                  return `<option value="${entry.entry_id}" ${isSelected}>${label}</option>`;
+                  return `<option value="${escapeHtml(entry.entry_id)}" ${isSelected}>${escapeHtml(label)}</option>`;
                 })
                 .join("")}
             </select>
