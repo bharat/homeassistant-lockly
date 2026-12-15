@@ -1,6 +1,6 @@
 colorlog==6.12.0
 homeassistant==2026.10.0
-home-assistant-frontend==20261125.1
+home-assistant-frontend==20261125.2
 paho-mqtt==2.1.0
 pip==26.3
 pytest==9.0.3
@@ -18,7 +18,7 @@ yq==4.4.5
 # for PyTurboJPEG 1.x), so they should be bumped in lockstep with HA itself.
 PyTurboJPEG==2.6.1
 ha-ffmpeg==3.2.2
-hassil==3.13.0
+hassil==3.13.1
 home-assistant-intents==2026.11.25
 mutagen==1.48.1
 pymicro-vad==2.1.0
