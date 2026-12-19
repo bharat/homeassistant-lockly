@@ -163,14 +163,14 @@ slot, push changes to one lock or many, and see who came in.
 
 ## Installation (HACS)
 
-This integration is available directly in HACS under the Integration category.
+Lockly is in the HACS default store, so there is nothing to add by hand.
 Requires Home Assistant 2026.4.0 or newer.
 
 [![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=bharat&repository=homeassistant-lockly)
 
-1. Add this repository to HACS as a custom repository.
-2. Install the integration from HACS.
-3. Restart Home Assistant when prompted.
+1. Open HACS, search for **Lockly** and download it (or use the button above).
+2. Restart Home Assistant when prompted.
+3. Add the integration under Settings > Devices & Services (see Configuration below).
 
 ## Manual install (without HACS)
 
