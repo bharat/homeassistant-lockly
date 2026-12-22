@@ -5,6 +5,8 @@ paho-mqtt==2.1.0
 pip==26.3
 pytest==9.0.3
 pytest-homeassistant-custom-component==0.13.371
+# habluetooth 10 removed util.recover_adapter, which the Home Assistant test plugin patches.
+habluetooth==9.0.0
 ruff==0.17.6
 pre_commit==4.7.0
 yq==4.4.5
