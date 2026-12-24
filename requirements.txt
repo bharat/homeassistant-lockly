@@ -2,7 +2,7 @@ colorlog==6.12.0
 homeassistant==2026.10.0
 home-assistant-frontend==20261125.5
 paho-mqtt==2.1.0
-pip==26.3
+pip==26.3.1
 pytest==9.0.3
 pytest-homeassistant-custom-component==0.13.371
 # habluetooth 10 removed util.recover_adapter, which the Home Assistant test plugin patches.
